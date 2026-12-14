@@ -1,0 +1,2 @@
+key,display_name,room,entity,role,position_source,capability_source,status,verified_at
+sample,示例照明,first,,light,待确认,读取本机属性,待映射,

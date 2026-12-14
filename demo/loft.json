@@ -1,0 +1,25 @@
+{
+  "type": "custom:fangcun-card",
+  "title": "方寸",
+  "control": true,
+  "view": "orbit",
+  "theme": "night",
+  "rooms": [
+    {
+      "id": "lounge", "name": "阅读区", "rect": [0, 0, 4.8, 4.6], "decor": "lounge",
+      "temperature": "sensor.demo_ambient", "humidity": "sensor.demo_moisture",
+      "presence": "binary_sensor.demo_presence"
+    },
+    {
+      "id": "atelier", "name": "创作区", "rect": [4.8, 0, 3.8, 3.5], "decor": "atelier",
+      "temperature": "sensor.demo_atelier"
+    }
+  ],
+  "devices": [
+    {"name":"云朵吊灯", "room":"lounge", "entity":"light.demo_pendant", "at":[0.46,0.53]},
+    {"name":"循环扇", "room":"lounge", "entity":"fan.demo_breeze", "at":[0.81,0.77]},
+    {"name":"窗帘", "room":"atelier", "entity":"cover.demo_shade", "at":[0.5,0.05]},
+    {"name":"空调", "room":"atelier", "entity":"climate.demo_air", "at":[0.96,0.57]},
+    {"name":"风扇灯", "room":"atelier", "entity":"fan.demo_ceiling", "lamp":"light.demo_disc", "at":[0.44,0.55]}
+  ]
+}
