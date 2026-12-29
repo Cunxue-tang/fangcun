@@ -123,3 +123,24 @@ test('the demo changes only its own state',async()=>{
   await assert.rejects(()=>card.hass.callService('light','turn_on',{entity_id:'light.unbound'}));
   stop();
 });
+
+test('air stays inside the occupied room even for corner outlets and end segments',async()=>{
+  const {Group,Vector3}=await import('../card/vendor/three.module.js');
+  const {Diorama}=await import('../card/scene.js');
+  const {buildDevice}=await import('../card/objects.js');
+  const v=new Vector3();
+  for(const [w,d] of [[3.8,3.5],[1,1],[5,1.3],[1.35,5]])for(const at of [[.96,.57],[.02,.08],[.09,.01],[.9,.99],[.5,.05],[.5,.5]]){
+    const p=new Group();
+    const device=buildDevice({p,w,d},{entity:'climate.demo_corner',at});
+    p.updateMatrixWorld(true);
+    const arr=device.wind.geometry.attributes.position;
+    for(const mode of ['cool','heat','dry','fan_only','auto'])for(let n=0;n<80;n++){
+      Diorama.prototype.air(device,mode,n*.09);
+      for(let i=0;i<arr.count;i++){
+        v.fromBufferAttribute(arr,i).applyMatrix4(device.wind.matrixWorld);
+        if(!(v.x>=.069&&v.z>=.069&&v.x<=w-.069&&v.z<=d-.069&&v.y>0&&v.y<2.61))
+          assert.fail(JSON.stringify({w,d,at,mode,n,i,x:v.x,y:v.y,z:v.z}));
+      }
+    }
+  }
+});

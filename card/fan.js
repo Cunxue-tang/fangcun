@@ -1,4 +1,4 @@
-// Animation tiers follow reported speed; they never send device commands.
+// Keep legacy tier labels but animate the reported speed continuously.
 export function fanVisualSpeed(state, speedState) {
   if (state?.state !== 'on') return {tier: 0, speed: 0, source: 'stopped'};
   const a = state.attributes || {};
@@ -21,5 +21,6 @@ export function fanVisualSpeed(state, speedState) {
     }
   } else return {tier: 1, speed: .16, source: 'on-without-speed'};
   const tier = ratio <= 0 ? 0 : discrete ? Math.min(3, Math.ceil(ratio * 3 - 1e-8)) : ratio <= .3 ? 1 : ratio <= .6 ? 2 : 3;
-  return {tier, speed: [0, .16, .40, .80][tier], source};
+  const speed=ratio>0 ? .10+.70*ratio : 0;
+  return {tier,speed,source,percent:Math.round(ratio*100),discrete};
 }

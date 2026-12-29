@@ -1,5 +1,7 @@
 import {domain,isOnline,capabilities,escapeText as esc, modeName,clamp,hasFeature} from './model.js';
 
+import {measurement} from './lookup.js';
+
 const paths = {
   day:'<circle cx="12" cy="12" r="4.3"/><path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8m0-14.8-1.8 1.8M6.4 17.6l-1.8 1.8"/>',
   night:'<path d="M20.9 14.6A9.2 9.2 0 1 1 9.36 3.1a8.6 8.6 0 0 0 11.54 11.5Z"/>',
@@ -19,15 +21,16 @@ const num = n=>Number.isFinite(n) ? String(+n.toFixed(2)) : '—';
 const disabled=off => off?'disabled':'';
 const choice=(op,text,v,selected=false,off=false)=>`<button data-op="${op}" ${v===undefined?'':`data-value="${esc(v)}"`} ${disabled(off)} class="${selected?'selected':''}">${esc(text)}</button>`;
 function slider(op,label,v,min,max,unit,step=1) {
-  const valid=typeof v==='number' && Number.isFinite(v);
+  const valid=Number.isFinite(v)&&v>=min&&v<=max;
   return `<label><span class="track"><span>${label}</span><output>${valid?num(v)+unit:'未回报'}</output></span>
-   <input type="range" min="${min}" max="${max}" step="${step}" value="${valid?v:min}" data-op="${op}" data-unit="${unit}" aria-label="${label}"></label>`;
+   <input type="range" min="${min}" max="${max}" step="${step}" value="${valid?v:min}" data-report="${valid?v:''}" data-op="${op}" data-unit="${unit}" aria-label="${label}"></label>`;
 }
 export function statusText(s,snapshot,unit='°C') {
   if(!isOnline(s))return s?.state==='unknown'?'状态未知':'暂不可用';
   const base=modeName(s.state);
+  if(snapshot?.cover?.conflict)return '位置待核对';
   if(snapshot?.cover?.live)return base+' · '+snapshot.cover.position+'%';
-  if(snapshot?.fan?.tier)return base+' · '+['','慢','中','快'][snapshot.fan.tier];
+  if(snapshot?.fan?.tier)return base+(snapshot.fan.percent==null?'':' · '+snapshot.fan.percent+'%')+(snapshot.oscillating?' · 摇头':'');
   if(snapshot?.air && Number.isFinite(s.attributes?.temperature))return base+' · '+num(s.attributes.temperature)+unit;
   return base;
 }
@@ -37,13 +40,14 @@ function panel(s,entity,snapshot,unit,subhead) {
   let note='';
   if(k==='cover' && !snapshot.cover.live){
     const val=snapshot.cover.position;
-    note=`<small>${val==null?'开度未知，半开仅供示意。':'上次回报 '+val+'%，等待新开度。'}</small>`;
+    note=snapshot.cover.conflict?'<small>开合状态和开度不一致，等待下一次反馈。</small>':`<small>${val==null?'开度未知，半开仅供示意。':'上次回报 '+val+'%，等待新开度。'}</small>`;
   }
   if(!isOnline(s))return `<section><div class="warn">${title}${!s?'未收到状态':s.state==='unknown'?'状态未知':'暂时离线'}</div>${note}</section>`;
   const on=s.state==='on',power=choice('power',on?'关闭':'开启',undefined,on);
   let body='',primary='', status=esc(statusText(s,snapshot,unit));
   if(k==='light'||k==='switch') {
     primary=power;
+    if(!on && k==='light' && cap.brightness)note='<small>调节会点亮灯光。数值为设备保留的设定。</small>';
     if(k==='light' && cap.brightness)
       body+=slider('brightness','亮度',Number.isFinite(a.brightness)?Math.round(a.brightness*100/255):null,1,100,'%');
     if(k==='light' && cap.kelvin)body+=slider('kelvin','色温',a.color_temp_kelvin,a.min_color_temp_kelvin,a.max_color_temp_kelvin,' K');
@@ -52,19 +56,26 @@ function panel(s,entity,snapshot,unit,subhead) {
     if(![null,undefined,'curtain','shade','shutter','blind'].includes(a.device_class))
       return '<section>已停用非窗帘类控制。</section>';
     const controls=[['open','打开'],['stop','暂停'],['close','关闭']].filter(([op])=>cap[op]);
+    if(snapshot.cover.live){
+      const s=clamp(snapshot.cover.position,0,100);
+      note=`<div class="drape ${esc(snapshot.side||'both')}" style="--open:${s}%" aria-hidden="true"><i></i><i></i></div>`;
+    }
     if(controls.length)body=`<div class="grid">${controls.map(([op,t])=>choice(op,t)).join('')}</div>`;
-    if(cap.position)body+=slider('position','打开比例',snapshot.cover.live?snapshot.cover.position:null,0,100,'%');
+    if(cap.position&&snapshot.cover.live)body+=slider('position','打开比例',snapshot.cover.live?snapshot.cover.position:null,0,100,'%');
+    if(cap.position)body+='<div class="grid">'+[25,50,75].map(v=>choice('position',v===50?'半开':v+'%',v,snapshot.cover.live&&snapshot.cover.position===v)).join('')+'</div>';
     if(!body)body='<small>设备没有报告支持的窗帘动作。</small>';
   }
   if(k==='fan'){
     primary=power;
     if(cap.speed){
+      if(!on)note='<small>当前已停转。设置风速会启动风扇。</small>';
       const step=Number(a.percentage_step),levels=Math.round(100/step);
       if(levels>=2 && levels<=8 && Math.abs(100/step-levels)<.02) {
         const speeds=Array.from({length:levels},(_,i)=>choice('speed',(i+1)+' 档',Math.round((i+1)*100/levels),on && Math.round(a.percentage/step)===i+1));
         body=`<div><h3>风速</h3><div class="grid">${speeds.join('')}</div></div>`;
       } else body=slider('speed','风速',a.percentage,1,100,'%');
     }
+    if(cap.swing)body+='<div class="grid">'+choice('swing',a.oscillating?'停止摇头':'开始摇头',a.oscillating?0:1,a.oscillating,!on)+'</div>';
   }
   if(k==='climate') {
     const off=s.state==='off';
@@ -74,7 +85,7 @@ function panel(s,entity,snapshot,unit,subhead) {
       body+=`<div class="thermo"><small>设定温度</small><div class="slot">${step(-1)}<strong>${num(a.temperature)}<sup>${esc(unit)}</sup></strong>${step(1)}</div><small>室内 ${num(a.current_temperature)}${esc(unit)}</small></div>`;
     } else if(Number.isFinite(a.current_temperature))body+=`<small>室内 ${num(a.current_temperature)}${esc(unit)}</small>`;
     for(const [op,title,values,current] of [['mode','模式',cap.modes.filter(m=>m!=='off'),s.state],['fanmode','风速',cap.fans,a.fan_mode]]){
-      if(values.length)body+=`<div><h3>${title}</h3><div class="grid">${values.map(v=>choice(op,modeName(v),v,v===current)).join('')}</div></div>`;
+      if(values.length && !(off&&op==='fanmode'))body+=`<div><h3>${title}</h3><div class="grid">${values.map(v=>choice(op,modeName(v),v,v===current)).join('')}</div></div>`;
     }
   }
   return `<section data-entity="${esc(entity)}"><div class="row"><span>${title}${status}</span>${primary}</div>${note}${body}</section>`;
@@ -85,9 +96,14 @@ export function details(d,states,snapshot,unit){
   return light+panel(states[d.entity],d.entity,snapshot,unit,d.lamp?'风扇':'');
 }
 
-export function catalogue(cfg,states,snapshots,unit){
+export function catalogue(cfg,states,snapshots,unit,visible=null,stars=new Set()){
   return cfg.rooms.map(r=>{
-    const rows=cfg.devices.map((d,i)=>d.room!==r.id?'':`<button data-show="${i}">${icon(domain(d.entity))}<span>${esc(d.name)}</span><small>${esc(statusText(states[d.entity],snapshots[i],unit))}</small></button>`).join('');
+    const rows=cfg.devices.map((d,i)=>{
+      if(d.room!==r.id||visible&&!visible.has(i))return '';
+      const lamp=d.lamp?'灯'+({on:'开',off:'关'}[states[d.lamp]?.state]||'待同步')+' · ':'';
+      return `<div class="device-row"><button data-show="${i}">${icon(domain(d.entity))}<span>${esc(d.name)}<small>${esc(lamp+statusText(states[d.entity],snapshots[i],unit))}</small></span></button><button class="star" data-star="${i}" aria-pressed="${stars.has(d.entity)}" aria-label="${esc(d.name)}常用">${stars.has(d.entity)?'★':'☆'}</button></div>`;
+    }).join('');
+    if(visible&&!rows)return '';
     return `<div class="list"><h3>${esc(r.name)}</h3>${rows||'<small>暂无绑定</small>'}</div>`;
   }).join('');
 }
@@ -96,15 +112,19 @@ export function environment(room,states){
   const presence=states[room.presence]?.state;
   if(['on','off'].includes(presence)) info.push(presence==='on'?'有人':'无人');
   for(const key of ['temperature','humidity']){
-    const s=states[room[key]];
-    if(isOnline(s) && s.state.trim() && Number.isFinite(Number(s.state)))
-      info.push(num(Number(s.state))+(s.attributes?.unit_of_measurement??''));
+    const reading=measurement(states[room[key]],key);
+    if(reading)info.push(num(reading.value)+reading.unit);
   }
   return `<b>${esc(room.name)}</b>${info.length?`<span>${esc(info.join(' · '))}</span>`:''}`;
 }
+export function climateList(result){
+  const metric=result.key==='temperature'?'温度':'湿度';
+  if(!result.rows.length)return `<p class="note">没有可用的${metric}读数。只显示已绑定且有有效读数和单位的传感器。</p>`;
+  return `<div class="metrics"><small>${metric} · 从${result.direction===1?'低到高':'高到低'} · 只读</small>${result.rows.map(m=>`<div class="metric"><span>${esc(m.room.name)}</span><strong>${num(m.value)}<small>${m.unit}</small></strong></div>`).join('')}</div>`;
+}
 export function shell(cfg){
   const view=(key,text)=>`<button data-ui="${key}" aria-label="${text}">${icon(key)}<span>${text}</span></button>`;
-  return `<div class="app"><div class="aurora" aria-hidden="true"></div>
+  return `<div class="frame"><div class="app"><div class="aurora" aria-hidden="true"></div>
    <header>
     <div class="brand"><b>${esc(cfg.title)}</b><small></small></div>
     <div class="summary glass"></div>
@@ -116,14 +136,18 @@ export function shell(cfg){
     </div>
    </header>
    <div class="stage">
-    ${cfg.devices.map((d,i)=>`<button data-pick="${i}" class="pin" title="${esc(d.name)}" aria-label="${esc(d.name)}">${icon(domain(d.entity))}</button>`).join('')}
-    ${cfg.rooms.map(()=>'<div class="tag"></div>').join('')}
+    ${cfg.devices.map((d,i)=>`<button hidden data-pick="${i}" class="pin" title="${esc(d.name)}" aria-label="${esc(d.name)}">${icon(domain(d.entity))}</button>`).join('')}
+    ${cfg.rooms.map(()=>'<div class="tag" hidden></div>').join('')}
    </div>
    <nav class="glass" aria-label="视图">${view('list','设备')}${view('plan','俯视')}${view('orbit','斜视')}<button data-ui="full" aria-label="切换全屏">${icon('full')}<span class="extra">全屏</span></button></nav>
    <aside class="glass" hidden aria-label="设备控制">
-     <div class="topline"><b></b><button data-ui="close" aria-label="关闭面板">${icon('close')}</button></div>
+     <div class="topline"><button data-ui="back" hidden aria-label="返回查找"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg></button><b></b><button data-ui="close" aria-label="关闭面板">${icon('close')}</button></div>
+     <div class="finder" hidden>
+       <input type="search" placeholder="搜房间、设备或「亮着的灯」" aria-label="查找设备" autocomplete="off" maxlength="64">
+       <div class="filters">${['全部','常用','在用','待同步'].map((v,i)=>`<button data-filter="${['all','saved','active','issue'][i]}">${v}</button>`).join('')}</div>
+     </div>
      <div class="content"></div>
    </aside>
    <div class="notice glass" hidden role="status"></div>
-  </div>`;
+  </div></div>`;
 }

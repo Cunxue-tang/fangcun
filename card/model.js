@@ -3,6 +3,7 @@ import { fanVisualSpeed } from './fan.js';
 const entityPattern = /^(light|switch|fan|cover|climate)\.[a-z0-9_]+$/;
 const within = (value, a, b) => typeof value === 'number' && Number.isFinite(value) && value >= a && value <= b;
 const label = v => typeof v === 'string' && v.trim().length > 0 && v.length <= 64;
+const names = v=>v===undefined || (Array.isArray(v) && v.length<=12 && v.every(label));
 const requireOK = (ok, hint) => { if (!ok) throw new Error(hint); };
 export const domain = id => id?.split('.')[0];
 export const escapeText = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -31,6 +32,7 @@ export function parseConfig(c) {
         (key === 'presence' ? /^binary_sensor\./ : /^sensor\./).test(r[key]) &&
         /^[a-z_]+\.[a-z0-9_]+$/.test(r[key]), '环境标签只能绑定相应传感器');
     }
+    requireOK(names(r.aliases),'区域 aliases 请使用不超过 12 个短名称');
     rooms.add(r.id);
   }
   for(const [i, a] of c.rooms.entries()) {
@@ -48,6 +50,8 @@ export function parseConfig(c) {
       /^(light|switch)\.[a-z0-9_]+$/.test(d.lamp), '组合灯只能关联风扇和照明');
     if(d.speed != null) requireOK(domain(d.entity)==='fan' && typeof d.speed==='string' &&
       /^number\.[a-z0-9_]+$/.test(d.speed), '风速反馈只能来自 number 实体');
+    requireOK(names(d.aliases),'设备 aliases 请使用不超过 12 个短名称');
+    if(d.side != null) requireOK(domain(d.entity)==='cover' && ['left','right','both'].includes(d.side),'请核对帘布收拢方向');
     if(d.sheer != null) requireOK(domain(d.entity)==='cover' && typeof d.sheer==='boolean','纱帘选项只能用于窗帘');
     for(const id of [d.entity,d.lamp].filter(Boolean)){
       requireOK(!bound.has(id), '设备实体不可重复绑定'); bound.add(id);
@@ -77,6 +81,7 @@ export function daylight(mode, sun, hour) {
 export function coverFeedback(st, previous) {
   const p = st?.attributes?.current_position;
   if (st?.state === 'closed') return {position:0,live:true};
+  if (st?.state === 'open' && p===0) return {position:within(previous,0,100)?previous:null,live:false,conflict:true};
   if (['open','opening','closing'].includes(st?.state) && within(p,0,100)) return {position:p,live:true};
   if (within(previous,0,100)) return {position:previous,live:false};
   return {position:null,live:false};
@@ -90,10 +95,13 @@ export function snapshot(d, states, cache) {
   const out = {online:isOnline(state), state:state?.state, power,
     kelvin: within(lamp?.attributes?.color_temp_kelvin,1000,12000) ? lamp.attributes.color_temp_kelvin : 3100};
   if(kind==='cover'){
-    out.cover=coverFeedback(state,cache.get(d.entity));
+    out.side=d.side||'both';out.cover=coverFeedback(state,cache.get(d.entity));
     if (out.cover.live) cache.set(d.entity,out.cover.position);
   }
-  if(kind==='fan') out.fan=fanVisualSpeed(state,states[d.speed]);
+  if(kind==='fan') {
+    out.fan=fanVisualSpeed(state,states[d.speed]);
+    out.oscillating=out.fan.speed>0 && !d.lamp && state?.attributes?.oscillating===true;
+  }
   if(kind==='climate') {
     const action = state?.attributes?.hvac_action;
     out.air = !out.online || state.state==='off' || action==='idle' || action==='off' ? null :
@@ -108,6 +116,7 @@ export function capabilities(s) {
     brightness: colors.some(m=>['brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'].includes(m)),
     kelvin: colors.includes('color_temp') && within(a.min_color_temp_kelvin,1000,12000) &&
       within(a.max_color_temp_kelvin,a.min_color_temp_kelvin+1,12000),
+    swing: hasFeature(s,2) && typeof a.oscillating==='boolean',
     speed: hasFeature(s,1), open: hasFeature(s,1), close:hasFeature(s,2),
     position:hasFeature(s,4), stop:hasFeature(s,8),
     target: !['off','fan_only','dry'].includes(s?.state) && hasFeature(s,1) && within(a.temperature,-100,200) && within(a.min_temp,-100,200) &&
@@ -132,15 +141,19 @@ export function command(cfg, hass, entity, op, v) {
     if(op==='kelvin' && cap.kelvin && within(v,a.min_color_temp_kelvin,a.max_color_temp_kelvin))
       return send('turn_on',{color_temp_kelvin:Math.round(v)});
   }
+  if(k==='fan' && op==='swing' && cap.swing && s.state==='on' && typeof v==='boolean')
+    return send('oscillate',{oscillating:v});
   if(k==='fan' && op==='speed' && cap.speed && within(v,1,100)) return send('set_percentage',{percentage:Math.round(v)});
   if(k==='cover' && [undefined,null,'curtain','blind','shade','shutter'].includes(a.device_class)) {
+    if(['opening','closing'].includes(s.state)&&op!=='stop')throw new Error('窗帘移动中，请先暂停');
     if(['open','close','stop'].includes(op) && cap[op]) return send(op+'_cover');
     if(op==='position' && cap.position && within(v,0,100)) return send('set_cover_position',{position:Math.round(v)});
   }
   if(k==='climate') {
-    if(op==='temperature' && cap.target && within(v,a.min_temp,a.max_temp)) return send('set_temperature',{temperature:v});
+    if(op==='temperature' && cap.target && within(v,a.min_temp,a.max_temp) &&
+      Math.abs((v-a.min_temp)/cap.step-Math.round((v-a.min_temp)/cap.step))<1e-5) return send('set_temperature',{temperature:v});
     if(op==='mode' && cap.modes.includes(v)) return send('set_hvac_mode',{hvac_mode:v});
-    if(op==='fanmode' && cap.fans.includes(v)) return send('set_fan_mode',{fan_mode:v});
+    if(op==='fanmode' && s.state!=='off' && cap.fans.includes(v)) return send('set_fan_mode',{fan_mode:v});
     if(op==='power'){
       if(s.state==='off' && hasFeature(s,256)) return send('turn_on');
       if(s.state!=='off' && hasFeature(s,128)) return send('turn_off');

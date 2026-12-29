@@ -7,11 +7,15 @@ const windColor = {cool:0x84d8ff,heat:0xff9f86,dry:0xa4ebda,fan_only:0xffffff};
 const tempColor = k => new T.Color(0xffba70).lerp(new T.Color(0xe4f3ff),clamp((k-2350)/4000,0,1));
 
 export class Diorama {
-  constructor(stage,cfg,onPick,onMove) {
+  constructor(stage,cfg,onMove) {
     this.stage=stage; this.cfg=cfg; this.onMove=onMove;
     this.world=new T.Scene();
     this.camera=new T.OrthographicCamera(-1,1,1,-1,.02,5000);
-    this.renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:'low-power'});
+    const canvas=document.createElement('canvas');
+    const options={alpha:true,antialias:true,powerPreference:'low-power'};
+    const context=canvas.getContext('webgl2',options);
+    if(!context)throw new Error('WebGL 2 unavailable');
+    this.renderer=new T.WebGLRenderer({canvas,context,...options});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,1.8));
     this.renderer.shadowMap.enabled=true;
     this.renderer.shadowMap.type=T.PCFShadowMap;
@@ -22,7 +26,7 @@ export class Diorama {
     Object.assign(this.orbit,{enablePan:false,minPolarAngle:.0001,maxPolarAngle:1.28,
       minZoom:.64,maxZoom:3.2,rotateSpeed:.74,zoomSpeed:.79,enableDamping:false});
     this.ray=new T.Raycaster();
-    this.rooms=new Map();this.targets=[];
+    this.rooms=new Map();
     const min=(i)=>Math.min(...cfg.rooms.map(r=>r.rect[i]));
     const max=(i)=>Math.max(...cfg.rooms.map(r=>r.rect[i]+r.rect[i+2]));
     const w=max(0)-min(0),d=max(1)-min(1),span=Math.max(w,d,3);
@@ -43,7 +47,7 @@ export class Diorama {
     this.devices=cfg.devices.map((d,i)=>{
       const room=this.rooms.get(d.room);room.indices.push(i);
       const obj=buildDevice(room,d);obj.q.userData.idx=i;
-      this.targets.push(obj.q);return obj;
+      return obj;
     });
     this.reduced=matchMedia('(prefers-reduced-motion: reduce)');
     this.visible=true;
@@ -52,27 +56,20 @@ export class Diorama {
     });
     this.observer.observe(stage);
     this.orbit.addEventListener('change',()=>this.changed());
-    let press=null, touches=new Set();
-    this.canvas.addEventListener('pointerdown',e=>{
-      touches.add(e.pointerId);
-      press=touches.size===1 && e.button===0 ? {x:e.clientX,y:e.clientY,id:e.pointerId}:null;
-    });
-    this.canvas.addEventListener('pointermove',e=>{
-      if(press && Math.hypot(e.clientX-press.x,e.clientY-press.y)>7)press=null;
-    });
-    this.canvas.addEventListener('pointercancel',e=>{touches.delete(e.pointerId);press=null;});
-    this.canvas.addEventListener('pointerup',e=>{
-      touches.delete(e.pointerId);
-      if(!press || press.id!==e.pointerId) return;
-      const tap=Math.hypot(e.clientX-press.x,e.clientY-press.y)<7;press=null;
-      if(!tap)return;
+    this.resolve=e=>{
+      if(!this.w||!this.h||!this.visible||!this.painted||this.lost)return -1;
       const rect=this.canvas.getBoundingClientRect();
       this.ray.setFromCamera(new T.Vector2((e.clientX-rect.left)/rect.width*2-1,1-2*(e.clientY-rect.top)/rect.height),this.camera);
-      const hit=this.ray.intersectObjects(this.targets,true).find(h=>h.object.isMesh && !h.object.material.transparent);
+      // The closest solid surface wins. Glass walls and glow planes never switch a hidden device.
+      const hit=this.ray.intersectObjects(this.world.children,true).find(({object:o})=>{
+        if(!o.isMesh||(o.material.transparent&&!o.parent?.parent?.userData?.isSheer))return false;
+        for(let node=o;node;node=node.parent)if(!node.visible)return false;
+        return true;
+      });
       let obj=hit?.object;
       while(obj && obj.userData.idx===undefined)obj=obj.parent;
-      onPick(obj ? obj.userData.idx : -1);
-    });
+      return obj?.userData.idx??-1;
+    };
     this.resize=new ResizeObserver(()=>this.changed());
     this.resize.observe(stage);
     this.reset(cfg.view);
@@ -106,6 +103,9 @@ export class Diorama {
   }
   update(list,day,sun) {
     this.snapshots=list;
+    this.devices.forEach((device,i)=>{
+      if(device.swivel&&!list[i].oscillating){device.swivel.rotation.y=device.heading;device.sweep=0;}
+    });
     this.sky.color.set(0xc0d3fd).lerp(new T.Color(0xfffaff),day);
     this.sky.groundColor.set(0x788099).lerp(new T.Color(0xe2d6c6),day);
     this.sky.intensity=1.27+day*.46;
@@ -135,7 +135,8 @@ export class Diorama {
         if(device.wind){
           device.wind.visible=!!s.air;
           device.wind.material.color.set(windColor[s.air]||0xe6f1ff);
-          this.air(device,s.air,0);
+          if(s.air && device.lastFlow!==s.air)this.air(device,s.air,0);
+          device.lastFlow=s.air;
         }
       }
       room.floor.color.setScalar(.55+day*.32*openness+power*.12);
@@ -148,28 +149,38 @@ export class Diorama {
     for(let i=0;i<33;i++){
       const u=(i*.382+t*.27)%1, col=(i%11-5)/5;
       for(let j=0;j<2;j++){
-        const f=u+j*.069;
-        const x=col*(.4+f*(device.width-.4))+.09*Math.sin(6*f+i);
-        const y=mode==='dry' ? -.88+f*.79 : -.05-f*1.19+.106*Math.sin(6*f+i);
+        const phase=Math.min(1,u+j*.069);
+        const f=mode==='dry'?1-phase:phase;
+        const width=device.spread[col<0?0:1];
+        const reach=f*(2-f);
+        const x=col*(.37+reach*(width-.37))+.046*f*Math.sin(6*f+i);
+        const y=mode==='dry' ? -1.35+phase*1.29 : -.05-f*1.19+.106*f*Math.sin(6*f+i);
         pos.setXYZ(2*i+j,x,y,.027+f*device.length);
       }
     }
     pos.needsUpdate=true;
   }
   draw(){
-    if(!this.frame && !this.disposed && this.visible) this.frame=requestAnimationFrame(t=>this.tick(t));
+    if(!this.frame && !this.disposed && !this.lost && this.visible) this.frame=requestAnimationFrame(t=>this.tick(t));
   }
   tick(t){
-    this.frame=0;if(!this.visible||this.disposed||!this.w)return;
+    this.frame=0;if(!this.visible||this.disposed||this.lost||!this.w)return;
     const dt=Math.min(.09,(t-(this.prev??t))/1000);
     if(dt<.031 && this.wasAnimated && this.prev!=null){this.draw();return;}
     this.prev=t;let animate=false;
     if(!this.reduced.matches && this.snapshots) this.devices.forEach((dev,i)=>{
       const state=this.snapshots[i];
       if(state.fan?.speed){dev.rotor.rotation.y-=dt*state.fan.speed*11;animate=true;}
+      if(dev.swivel && state.oscillating){
+        dev.sweep=(dev.sweep||0)+dt*.85;
+        dev.swivel.rotation.y=dev.heading+.76*Math.sin(dev.sweep);
+      }
       if(state.air){this.air(dev,state.air,t*.001);animate=true;}
     });
     this.renderer.render(this.world,this.camera);
+    if(!this.painted && !this.renderer.getContext().isContextLost()){
+      this.painted=true;this.onReady?.();
+    }
     this.wasAnimated=animate;
     if(animate)this.draw();
   }

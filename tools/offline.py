@@ -2,6 +2,7 @@
 import argparse
 import base64
 import html
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -12,9 +13,20 @@ STATIC = 'await (await fetch(new URL(\'./loft.json\',import.meta.url))).json()'
 IMPORT = re.compile(r"""(\b(?:from|import)\s*['"])(\.\.?/[^'"]+\.js)(['"])""")
 
 
+# Keep the shareable build bound to the public example. A custom floor plan
+# can disclose information even when all entity IDs still look like demo IDs.
+FIXTURE='845de27239b570bc910990d245ec23c7277cd612352c98be9626a7b66c690132'
+def check_fixture(raw):
+    config=json.loads(raw)
+    normalized=json.dumps(config,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8')
+    if hashlib.sha256(normalized).hexdigest()!=FIXTURE:
+        raise ValueError('公开演示的默认户型已改变，请使用原始示例打包，私人配置另行保管。')
+    return config
+
+
 def make():
     mapping = {}
-    config = json.loads(asset('demo/loft.json'))
+    config = check_fixture(asset('demo/loft.json'))
     for device in config['devices']:
         for key in ('entity', 'lamp', 'speed'):
             if key in device and not re.fullmatch(r'[a-z_]+\.demo_[a-z0-9_]+', device[key]):

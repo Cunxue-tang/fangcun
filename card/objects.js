@@ -165,8 +165,8 @@ function atelier(p){
   disc(chair,0,.25,0,.046,.29,ink);
   block(chair,0,.438,0,.588,.11,.576,moss,.05);
   block(chair,0,.754,.272,.59,.63,.104,moss,.046).rotation.x=.075;
-  block(p,3.5,.394,2.11,.48,.788,2.08,0xede7dc,.024);
-  block(p,3.5,.81,2.11,.503,.052,2.1,birch,.017);
+  block(p,3.49,.394,2.11,.46,.788,2.08,0xede7dc,.024);
+  block(p,3.48,.812,2.11,.48,.048,2.1,birch,.017);
   for(let z of [1.32,1.85,2.38,2.91])block(p,3.25,.408,z,.026,.69,.48,ivory);
   for(let j=0;j<3;j++)block(p,3.5,.86+.044*j,2.7,.32,.044,.407,[0x80584b,ivory,moss][j]);
   plant(p,.48,2.799,.86);
@@ -224,6 +224,8 @@ export function buildRoom(parent,r){
     for(const y of [.034,h-.034])block(walls,w/2,y,.045,w-.12,.067,.067,steel);
   }
   block(walls,w/2,h-.047,.09,w,.094,.18,0xf6eedf);
+  // A continuous reveal ties the ribs and rear glazing into the roof.
+  for(const side of [.086,w-.086])block(walls,side,h-.084,d/2,.012,.026,d,0xbcbab5);
   block(walls,w/2,h,d/2,w,.015,d,paint(0xf5f8ff,{transparent:true,opacity:.039,depthWrite:false}));
   if(r.decor==='lounge'||r.decor==='atelier'){
     const contents=group(p);
@@ -268,42 +270,66 @@ export function buildDevice(room,d) {
       }
     } else {
       contact(q,0,0,.88,.88); disc(q,0,.047,0,.231,.094,white);
-      disc(q,0,.559,0,.026,1.028,white);
-      const head=group(q,0,1.151,0); head.rotation.y=-2.34; head.rotation.x=-.14;
-      rotor=group(head); rotor.rotation.x=Math.PI/2;
+      disc(q,0,.525,0,.026,.894,white);
+      disc(q,0,.965,0,.041,.076,white);
+      const swivel=group(q,0,.986,0);
+      device.heading=Math.atan2(w/2-x,depth/2-z);
+      swivel.rotation.y=device.heading;
+      // Keep the support behind the impeller, with a yoke at the tilt axis.
+      disc(swivel,0,.082,0,.032,.178,white);
+      const head=group(swivel,0,.166,0);head.rotation.x=-.14;device.swivel=swivel;
+      disc(head,0,0,.041,.09,.126,white).rotation.x=Math.PI/2;
+      const guard=group(head,0,0,.145);
+      rotor=group(guard); rotor.rotation.x=Math.PI/2;
       for(let i=0;i<5;i++){
         const blade=group(rotor);blade.rotation.y=i*Math.PI*2/5;
         oval(blade,.129,.001,.02,.119,.021,.063,0xaebed2).rotation.y=.25;
       }
-      disc(head,0,0,0,.056,.182,white).rotation.x=Math.PI/2;
-      for(let z0 of [-.054,.055])shape(head,new T.TorusGeometry(.267,.014,8,42),white,0,0,z0);
+      disc(guard,0,0,0,.056,.182,white).rotation.x=Math.PI/2;
+      for(let z0 of [-.054,.055])shape(guard,new T.TorusGeometry(.267,.014,8,42),white,0,0,z0);
       for(let i=0;i<18;i++){
-        const grille=group(head);grille.rotation.z=i*Math.PI/18;
+        const grille=group(guard);grille.rotation.z=i*Math.PI/18;
         block(grille,0,0,.063,.007,.526,.01,white);
+      }
+      for(let i=0;i<8;i++){
+        const tie=group(guard);tie.rotation.z=i*Math.PI/4;
+        block(tie,0,.267,0,.013,.013,.112,white);
       }
       target.position.y=1.28;
     }
     device.rotor=rotor;
   }
   if(kind==='cover'){
-    const span=Math.min(x,w-x)*1.89;
+    const span=Math.max(.05,Math.min(x,w-x)*1.89);
+    const sides=d.side==='left'?[-1]:d.side==='right'?[1]:[-1,1];
+    const panelWidth=span/sides.length;
     const panels=[];
+    for(const sign of [-1,1])block(q,sign*span*.42,2.562,0,.047,.116,.049,ink);
     block(q,0,2.487,0,span,.064,.093,ink);
-    for(let i of [-1,1]){
+    for(let i of sides){
       const side=group(q,i*span*.5,0,0);
-      const folds=new T.PlaneGeometry(span/2,2.373,76,1);
+      const folds=new T.PlaneGeometry(panelWidth,2.373,76,1);
       const p=folds.attributes.position;
       for(let j=0;j<p.count;j++)p.setZ(j,.04*Math.sin(p.getX(j)*44));
       folds.computeVertexNormals();
-      shape(side,folds,paint(0x9caab0,{side:T.DoubleSide}),-i*span*.25,1.27,0);
+      const cloth=d.sheer?{transparent:true,opacity:.57,depthWrite:false}:{};
+      shape(side,folds,paint(d.sheer?0xe4eaed:0x909fae,{side:T.DoubleSide,...cloth}),-i*panelWidth*.5,1.27,0);
       panels.push(side);
     }
-    device.panels=panels;target.position.y=2.29;
+    q.userData.isSheer=d.sheer===true;device.panels=panels;target.position.y=2.29;
   }
   if(kind==='climate'){
     // Local front faces +Z. Choose the nearest side wall for the outlet.
     const edge=[z, w-x, depth-z,x];const side=edge.indexOf(Math.min(...edge));
     q.rotation.y=-Math.PI/2*side;
+    const along=side%2?z:x,span=side%2?depth:w,across=side%2?w:depth;
+    const anchor=span<1.20?span/2:Math.min(span-.60,Math.max(.60,along));
+    const offset=.22;
+    if(side%2){q.position.z=anchor;q.position.x=side===1?w-offset:offset;}
+    else {q.position.x=anchor;q.position.z=side===0?offset:depth-offset;}
+    if(span<1.20)q.scale.x=(span-.16)/1.04;
+    // Seat the back plate flush on the selected wall.
+    block(q,0,2.18,-.146,.85,.25,.016,ink);
     block(q,0,2.18,0,1.031,.355,.281,white,.05);
     block(q,0,2.082,.139,.928,.079,.023,ink,.009);
     block(q,0,2.071,.158,.9,.029,.056,0xeaeae6,.01).rotation.x=.25;
@@ -313,8 +339,12 @@ export function buildDevice(room,d) {
     path.setAttribute('position',new T.BufferAttribute(new Float32Array(66*3),3));
     const streaks=new T.LineSegments(path,new T.LineBasicMaterial({transparent:true,opacity:.51,depthWrite:false}));
     streaks.frustumCulled=false;flow.add(streaks);
-    device.wind=streaks;device.length=(side%2?w:depth)*.78;
-    device.width=(side%2?depth:w)*.42;
+    device.wind=streaks;
+    // In local coordinates +X points to the opposite end of the wall for
+    // south/west outlets. Reserve room for the full streak, not just its centre.
+    device.length=Math.min(across*.78,across-offset-.15-.14);
+    const start=side<2?anchor:span-anchor;
+    device.spread=[start,span-start].map(v=>Math.min((v-.16)/q.scale.x,span*.61));
   }
   return device;
 }

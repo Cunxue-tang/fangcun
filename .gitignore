@@ -2,6 +2,8 @@
 *
 !/.gitignore
 !/README.md
+!/PROMPT.txt
+!/方寸-发给AI.txt
 !/AI_START_HERE.md
 !/NOTICE.md
 !/package.json

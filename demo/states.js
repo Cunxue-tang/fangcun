@@ -4,7 +4,7 @@ const lamp={supported_color_modes:['color_temp'],min_color_temp_kelvin:2200,max_
   color_temp_kelvin:3000, brightness:202};
 export const initial = () => ({
   'light.demo_pendant':state('on',{...lamp}),
-  'fan.demo_breeze':state('off',{supported_features:49,percentage:0,percentage_step:1}),
+  'fan.demo_breeze':state('off',{supported_features:51,percentage:0,percentage_step:1,oscillating:false}),
   'cover.demo_shade':state('open',{current_position:67,device_class:'curtain',supported_features:15}),
   'climate.demo_air':state('cool',{temperature:24,current_temperature:26.5,min_temp:16,max_temp:30,
     target_temp_step:0.5,hvac_modes:['off','auto','cool','dry','heat','fan_only'],fan_mode:'low',
@@ -49,6 +49,7 @@ export function simulator(card) {
           if(data.color_temp_kelvin!=null)a.color_temp_kelvin=data.color_temp_kelvin;
           break;
         case 'turn_off':v='off';break;
+        case 'oscillate':a.oscillating=data.oscillating;break;
         case 'set_percentage':a.percentage=data.percentage;v='on';break;
         case 'set_temperature':a.temperature=data.temperature;break;
         case 'set_hvac_mode':v=data.hvac_mode;break;

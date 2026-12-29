@@ -1,4 +1,6 @@
 import base64
+import hashlib
+import subprocess
 import json
 from pathlib import Path
 import re
@@ -7,8 +9,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from prepare import fixture, prepare, validate
-from serve import MODULES, ROOT, asset
+from prepare import fixture, prepare, validate, review
+from serve import MODULES, ROOT, ALLOWED, DemoServer, asset
 from offline import make
 
 
@@ -53,6 +55,12 @@ class Packaging(unittest.TestCase):
             c['devices'][0]['at'][0]=float('nan')
             validate(c)
 
+    def test_module_graph_fits_startup_queue(self):
+        self.assertEqual(ALLOWED, set(MODULES) | {"index.html","demo/loft.json"})
+        self.assertGreaterEqual(DemoServer.request_queue_size, len(ALLOWED))
+        for path in ALLOWED:
+            self.assertTrue(asset(path))
+
     def test_http_allowlist(self):
         self.assertIn(b'fangcun-card',asset('index.html'))
         for p in ('.git/config','card.private.json','/etc/passwd','../demo/loft.json','tools/serve.py'):
@@ -71,6 +79,69 @@ class Packaging(unittest.TestCase):
                 self.assertNotIn('fetch(',src)
                 self.assertIn('demo_pendant',src)
         self.assertIn('The MIT License',page)
+
+
+class ReleaseContract(unittest.TestCase):
+    def test_shared_text_and_entrypoints(self):
+        prompt=(ROOT/'PROMPT.txt').read_text(encoding='utf-8')
+        short=(ROOT/'方寸-发给AI.txt').read_text(encoding='utf-8')
+        self.assertIn('\n'+prompt+'```', (ROOT/'docs/original-prompt.md').read_text(encoding='utf-8'))
+        for text,digest in ((prompt,'fc61cbdb0b3c35c2760dd748d48b43c2384c98e87faaaba9525db73266b2a195'),
+                            (short,'2a73b4e63cb0fd89f4aebe370e1876dbad8d0899670b5498fb6b67615d2df125')):
+            self.assertEqual(hashlib.sha256(text.encode('utf-8')).hexdigest(),digest)
+            self.assertIn('https://github.com/Cunxue-tang/fangcun',text)
+            for name in ['README.md','AI_START_HERE.md']:
+                self.assertIn(name,text)
+                self.assertTrue((ROOT/name).is_file())
+        doc=(ROOT/'README.md').read_text(encoding='utf-8')
+        for file in ['fangcun-demo.html','fangcun-starter.zip']:
+            self.assertIn('releases/latest/download/'+file,doc)
+
+    def test_offline_build_rejects_a_modified_floor_plan(self):
+        from offline import check_fixture
+        cfg=json.loads(asset('demo/loft.json'))
+        self.assertEqual(check_fixture(json.dumps(cfg)),cfg)
+        cfg['rooms'][0]['rect'][1]=0.4
+        with self.assertRaises(ValueError):
+            check_fixture(json.dumps(cfg))
+
+    def test_readonly_review_and_legacy_flags(self):
+        example=ROOT/'demo/loft.json'
+        config=json.loads(example.read_bytes())
+        record=review(config)
+        self.assertEqual([record[k] for k in ('rooms','devices','channels')],[2,5,6])
+        with tempfile.TemporaryDirectory() as tmp:
+            def execute(*args):
+                return subprocess.run([sys.executable,'-B',str(ROOT/'tools/prepare.py'),*args],
+                                      cwd=tmp,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            self.assertEqual(execute('--check','--config',str(example)).returncode,0)
+            self.assertNotEqual(execute('--check','--light','light.example','--enable-control').returncode,0)
+            self.assertFalse(list(Path(tmp).iterdir()))
+            loc=Path(tmp)/'new'
+            self.assertEqual(execute('--light','light.test_only','--out',str(loc)).returncode,0)
+            self.assertIs(json.loads((loc/'card.private.json').read_bytes())['control'],False)
+            for m in MODULES:
+                if m.startswith('card/'):
+                    self.assertTrue((loc/'www/fangcun'/m[5:]).is_file())
+
+    def test_new_fields_are_optional_and_checked(self):
+        old=fixture('light.test_only')
+        self.assertEqual(review(old)['channels'],1)
+        for bad in [None,True,1,[''],[11],['abc']*13]:
+            cfg=fixture('switch.test_only')
+            cfg['devices'][0]['aliases']=bad
+            with self.assertRaises(ValueError):
+                validate(cfg)
+        for bad in ['true',1,[],{}]:
+            with self.assertRaises(ValueError):
+                validate({**old,'control':bad})
+        cfg=json.loads(asset('demo/loft.json'))
+        d=next(d for d in cfg['devices'] if d['entity'].startswith('cover.'))
+        d.update(side='left',sheer=True)
+        validate(cfg)
+        d.update(side='unsupported')
+        with self.assertRaises(ValueError):
+            validate(cfg)
 
 
 if __name__ == '__main__':
