@@ -1,9 +1,13 @@
 export const style = `
-:host {display:block; position:relative; font:500 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",sans-serif; letter-spacing:0; -webkit-tap-highlight-color:transparent; color-scheme:dark; container-type:inline-size}
+:host {display:block; position:relative; font:500 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",sans-serif; letter-spacing:0; -webkit-tap-highlight-color:transparent; color-scheme:dark}
+/* Keep size queries on .frame only. Giving the fullscreen host containment
+   can leave its backdrop above the card after an ancestor leaves fullscreen. */
 * {box-sizing:border-box}
 [hidden]{display:none!important}
 .frame{height:var(--fangcun-height,clamp(470px,calc(100dvh - 60px),1100px));min-height:310px;container-type:size}
 :host(:fullscreen) .frame{height:100dvh}
+:host([data-fit]){position:fixed!important;inset:0!important;z-index:1000;width:100%!important;max-width:none!important;margin:0!important}
+:host([data-fit]) .frame{height:100vh;height:100dvh}
 .app {
   --pad:12px; --gap:12px; --bar:46px; --side:312px;
   --fg:#f7fbff; --dim:#c7d5e4; --pane:rgba(38,59,80,.66); --thin:#f2f7ff14;

@@ -1,5 +1,11 @@
 # 方寸版本记录
 
+## v1.1.1
+
+- 修复在 Home Assistant 里点「退出」后仍停留在全屏的问题。设备面板开着也能退出，再次放大时可以接着操作。
+- 浏览器不允许原生全屏时，卡片会尝试铺满页面。系统状态栏可能仍然可见。如果外层应用已在全屏，收起卡片时保留外层全屏。
+- 分享链接、[原提示词](original-prompt.md) 和配置格式保持不变。已部署的用户可按[升级说明](setup.md)换用新目录，原来的仪表盘和私有配置都可保留。需要回退时可取回 [v1.1.0](https://github.com/Cunxue-tang/fangcun/releases/tag/v1.1.0)。
+
 ## v1.1.0
 
 旧提示词依然使用 [仓库首页](https://github.com/Cunxue-tang/fangcun)、[README.md](../README.md) 和 [AI_START_HERE.md](../AI_START_HERE.md)。[完整原文](../PROMPT.txt) 和 [简短版](../方寸-发给AI.txt) 随启动包提供。

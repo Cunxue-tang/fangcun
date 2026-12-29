@@ -2,6 +2,15 @@ import {domain,isOnline,capabilities,escapeText as esc, modeName,clamp,hasFeatur
 
 import {measurement} from './lookup.js';
 
+// A dashboard may put cards inside several shadow trees. A document-level
+// fullscreenElement can be a shared host, even for two different cards.
+export function ownsScreen(el){
+  const scope=el.getRootNode();
+  if('fullscreenElement' in scope)return scope.fullscreenElement===el;
+  if(el.ownerDocument.fullscreenElement===el)return true;
+  try{return el.matches(':fullscreen');}catch{return false;}
+}
+
 const paths = {
   day:'<circle cx="12" cy="12" r="4.3"/><path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8m0-14.8-1.8 1.8M6.4 17.6l-1.8 1.8"/>',
   night:'<path d="M20.9 14.6A9.2 9.2 0 1 1 9.36 3.1a8.6 8.6 0 0 0 11.54 11.5Z"/>',

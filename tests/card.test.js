@@ -4,7 +4,25 @@ import {readFileSync} from 'node:fs';
 import {initial,simulator} from '../demo/states.js';
 import {parseConfig, command, coverFeedback, snapshot, daylight, capabilities} from '../card/model.js';
 import {fanVisualSpeed} from '../card/fan.js';
-import {details,shell,catalogue,environment} from '../card/controls.js';
+import {details,shell,catalogue,environment,ownsScreen} from '../card/controls.js';
+
+test('screen ownership follows the immediate shadow tree and ignores sibling cards',()=>{
+  const outer={},doc={fullscreenElement:outer},root={fullscreenElement:null};
+  const a={getRootNode:()=>root,ownerDocument:doc};
+  const b={getRootNode:()=>root,ownerDocument:doc};
+  assert(!ownsScreen(a));
+  root.fullscreenElement=a;
+  assert(ownsScreen(a));assert(!ownsScreen(b));
+  root.fullscreenElement=b;
+  assert(!ownsScreen(a));assert(ownsScreen(b));
+  root.fullscreenElement=null;
+  assert(!ownsScreen(b));
+  const standalone={getRootNode:()=>doc,ownerDocument:doc};
+  doc.fullscreenElement=standalone;
+  assert(ownsScreen(standalone));assert(!ownsScreen(a));
+  assert(ownsScreen({getRootNode:()=>({}),ownerDocument:doc,matches:q=>q===':fullscreen'}));
+  assert(!ownsScreen({getRootNode:()=>({}),ownerDocument:doc,matches:()=>{throw Error('unsupported')}}));
+});
 
 const load=()=>JSON.parse(readFileSync(new URL('../demo/loft.json',import.meta.url)));
 const cfg=parseConfig(load());

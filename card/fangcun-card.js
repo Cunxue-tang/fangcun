@@ -1,7 +1,7 @@
 import {Diorama} from './scene.js';
 import {lookupRows,filterRows,favorites,readings} from './lookup.js';
 import {style} from './style.js';
-import {shell,details,catalogue,environment,climateList} from './controls.js';
+import {shell,details,catalogue,environment,climateList,ownsScreen} from './controls.js';
 import {available,daylight,domain,isOnline,parseConfig,snapshot} from './model.js';
 
 import {Feedback,canSend,desired} from './feedback.js';
@@ -35,7 +35,7 @@ export class FangcunCard extends HTMLElement {
   connectedCallback(){if(this.cfg && !this.live)this.mount();}
   disconnectedCallback(){this.teardown();}
   teardown(){
-    this.live=false; this.listeners?.abort();this.diagram?.dispose();this.diagram=null;
+    this.live=false; this.listeners?.abort();this.removeAttribute('data-fit');this.diagram?.dispose();this.diagram=null;
     clearTimeout(this.noteTimer);clearInterval(this.clock);
     this.feedback?.reset();clearTimeout(this.unlock);this.tracking=null;
     this.pending.clear(); this.shadowRoot.replaceChildren();
@@ -57,7 +57,11 @@ export class FangcunCard extends HTMLElement {
     this.listeners=new AbortController();
     const listen=(el,name,fn)=>el.addEventListener(name,fn,{signal:this.listeners.signal});
     listen(this.app,'click',e=>this.click(e));
-    listen(this.app,'keydown',e=>{if(e.key==='Escape')this.show(this.backToList?'list':null);});
+    listen(this.app,'keydown',e=>{
+      if(e.key!=='Escape')return;
+      if(this.selected!==null)this.show(this.backToList?'list':null);
+      else if(this.hasAttribute('data-fit'))this.toggleScreen();
+    });
     listen(this.search,'input',()=>{this.content.scrollTop=0;this.panel();});
     const endEdit=()=>{
       clearTimeout(this.unlock);
@@ -96,10 +100,38 @@ export class FangcunCard extends HTMLElement {
       this.send(t.closest('section').dataset.entity,t.dataset.op,t.valueAsNumber);
     });
     listen(window,'pointercancel',()=>{if(this.tracking)cancel();});
-    listen(document,'fullscreenchange',()=>{
-      by(this.app,'[data-ui=full] span').textContent=document.fullscreenElement===this?'退出':'全屏';
-    });
-    if(!this.requestFullscreen || document.fullscreenEnabled===false) by(this.app,'[data-ui=full]').hidden=true;
+    const screen=by(this.app,'[data-ui=full]'),doc=this.ownerDocument;
+    const {signal}=this.listeners;
+    const syncScreen=()=>{
+      if(signal.aborted)return;
+      const native=ownsScreen(this);
+      if(native)this.removeAttribute('data-fit');
+      const on=native||this.hasAttribute('data-fit');
+      press(screen,on);
+      screen.setAttribute('aria-label',on?'退出全屏':'全屏');
+      by(screen,'span').textContent=on?'退出':'全屏';
+    };
+    let pending=false;
+    this.toggleScreen=async()=>{
+      if(signal.aborted||pending)return;
+      pending=true;
+      try{
+        if(ownsScreen(this)){
+          try{await doc.exitFullscreen();}
+          catch{if(!signal.aborted&&ownsScreen(this))this.note('请用系统手势或 Esc 退出全屏');}
+        }else if(this.hasAttribute('data-fit')){
+          this.removeAttribute('data-fit');
+        }else if(!doc.fullscreenElement&&this.requestFullscreen&&doc.fullscreenEnabled!==false){
+          try{await this.requestFullscreen();}
+          catch{if(!signal.aborted)this.setAttribute('data-fit','');}
+        }else this.setAttribute('data-fit','');
+      }finally{
+        pending=false;
+        syncScreen();
+      }
+    };
+    listen(doc,'fullscreenchange',syncScreen);
+    syncScreen();
     try {
       const stage=this.stage;
       const message=document.createElement('div');
@@ -216,10 +248,7 @@ export class FangcunCard extends HTMLElement {
     if(ui==='plan'||ui==='orbit')this.diagram?.reset(ui);
     if(ui==='list'||ui==='close')this.show(ui==='list'&&this.selected!=='list'?'list':null);
     if(ui==='back')return this.show('list');
-    if(ui==='full'){
-      const change=document.fullscreenElement===this?document.exitFullscreen():this.requestFullscreen();
-      change?.catch(()=>this.note('当前浏览器不支持全屏'));
-    }
+    if(ui==='full')return this.toggleScreen();
   }
   pick(index,inspect=false){
     if(index<0)return this.show(null);
